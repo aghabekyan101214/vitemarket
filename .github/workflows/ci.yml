@@ -1,7 +1,8 @@
 # CI: lint + types, tests against real Postgres/SeaweedFS (same compose stack as local),
-# production image build; on main the image is pushed to GHCR as <YYYY.MM.DD>-<sha7>
-# (the tag format API_TAG expects in .env.prod) for amd64 + arm64 (the Hetzner VM is arm64),
-# then deployed to production over SSH (environment "prod", see docs/runbooks/deploy.md).
+# admin UI checks, production images (API + admin UI); on main both are pushed to GHCR as
+# <YYYY.MM.DD>-<sha7> (the tag format API_TAG expects in .env.prod) for amd64 + arm64 (the
+# Hetzner VM is arm64), then deployed to production over SSH (environment "prod", see
+# docs/runbooks/deploy.md).
 name: ci
 
 on:
@@ -74,9 +75,41 @@ jobs:
       - if: always()
         run: docker compose down -v
 
+  admin:
+    name: admin UI
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.9.30"
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Backend environment (for the OpenAPI export)
+        working-directory: backend
+        run: uv sync --frozen
+      - run: npm ci
+      - name: API types match the backend
+        run: |
+          npm run gen:types
+          git diff --exit-code -- openapi.json src/api/schema.ts \
+            || { echo "::error::Admin API types are stale: run 'npm run gen:types' in admin/"; exit 1; }
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
   image:
-    name: production image
-    needs: [lint, test]
+    name: production images
+    needs: [lint, test, admin]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -92,10 +125,12 @@ jobs:
         id: meta
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/showcase-api"
+          admin_image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/showcase-admin"
           tag="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "admin_image=$admin_image" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "### Image: \`$image:$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Images: \`$image:$tag\`, \`$admin_image:$tag\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Log in to GHCR
         if: github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -120,6 +155,23 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=prod
           cache-to: type=gha,scope=prod,mode=max
+      # Same tag as the API: deploy.sh starts both from one API_TAG. The static build runs on
+      # the runner's platform (Dockerfile: --platform=$BUILDPLATFORM), not under arm64 emulation.
+      - name: Build admin UI (push on main)
+        uses: docker/build-push-action@v6
+        with:
+          context: admin
+          platforms: ${{ github.ref == 'refs/heads/main' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+          load: ${{ github.ref != 'refs/heads/main' }}
+          push: ${{ github.ref == 'refs/heads/main' }}
+          tags: |
+            ${{ steps.meta.outputs.admin_image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.admin_image }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=admin
+          cache-to: type=gha,scope=admin,mode=max
       - name: Smoke test (PR builds; main pushes without loading)
         if: github.ref != 'refs/heads/main'
         run: infra/scripts/smoke-test-image.sh "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
@@ -151,4 +203,4 @@ jobs:
           USERNAME: ${{ secrets.USERNAME }}
         run: ssh -i ~/.ssh/id_deploy -o BatchMode=yes "$USERNAME@$HOST" "${{ needs.image.outputs.tag }}"
       - name: Summary
-        run: echo "### Deployed \`${{ needs.image.outputs.tag }}\` to production" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "### Deployed \`${{ needs.image.outputs.tag }}\` (API + admin UI) to production" >> "$GITHUB_STEP_SUMMARY"

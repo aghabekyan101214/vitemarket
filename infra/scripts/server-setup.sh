@@ -10,10 +10,13 @@
 #   3. user "deploy" (docker group) + checkout of the repo in /srv/showcase
 #   4. /srv/showcase/.env.prod with freshly generated secrets (mode 600)
 #   5. /usr/local/bin/showcase-deploy + the CI key, restricted to that command
-#   6. nginx site + Let's Encrypt certificate (webroot, renewed by certbot.timer)
+#   6. nginx sites + Let's Encrypt certificates (webroot, renewed by certbot.timer) for the
+#      API host and the admin UI host
 set -euo pipefail
 
+# Must match the server_name in infra/nginx/showcase-api.conf and showcase-admin.conf.
 API_HOST="${API_HOST:-api.2-29-168-64.sslip.io}"
+ADMIN_HOST="${ADMIN_HOST:-admin.2-29-168-64.sslip.io}"
 REPO_URL="${REPO_URL:-https://github.com/aghabekyan101214/vitemarket.git}"
 APP_DIR=/srv/showcase
 DEPLOY_USER=deploy
@@ -123,28 +126,36 @@ fi
 chown "$DEPLOY_USER:$DEPLOY_USER" "$home/.ssh/authorized_keys"
 chmod 600 "$home/.ssh/authorized_keys"
 
-log "nginx + TLS for $API_HOST"
-install -d -m 755 /var/www/certbot
-rm -f /etc/nginx/sites-enabled/default
-conf=/etc/nginx/sites-available/showcase-api
-if [[ ! -f "/etc/letsencrypt/live/$API_HOST/fullchain.pem" ]]; then
-  # Bootstrap: HTTP only, so certbot can answer the challenge.
-  cat > "$conf" <<EOF
+# site <hostname> <name>: certificate for the hostname (bootstrapped over plain HTTP the first
+# time), then infra/nginx/<name>.conf as an enabled site.
+site() {
+  local host="$1" name="$2"
+  local conf="/etc/nginx/sites-available/$name"
+  log "nginx + TLS for $host"
+  if [[ ! -f "/etc/letsencrypt/live/$host/fullchain.pem" ]]; then
+    # Bootstrap: HTTP only, so certbot can answer the challenge.
+    cat > "$conf" <<EOF
 server {
     listen 80;
     listen [::]:80;
-    server_name $API_HOST;
+    server_name $host;
     location /.well-known/acme-challenge/ { root /var/www/certbot; }
     location / { return 503; }
 }
 EOF
-  ln -sf "$conf" /etc/nginx/sites-enabled/showcase-api
-  nginx -t -q && systemctl reload nginx
-  certbot certonly --webroot -w /var/www/certbot -d "$API_HOST" \
-    --non-interactive --agree-tos --register-unsafely-without-email
-fi
-install -m 644 "$INFRA/nginx/showcase-api.conf" "$conf"
-ln -sf "$conf" /etc/nginx/sites-enabled/showcase-api
+    ln -sf "$conf" "/etc/nginx/sites-enabled/$name"
+    nginx -t -q && systemctl reload nginx
+    certbot certonly --webroot -w /var/www/certbot -d "$host" \
+      --non-interactive --agree-tos --register-unsafely-without-email
+  fi
+  install -m 644 "$INFRA/nginx/$name.conf" "$conf"
+  ln -sf "$conf" "/etc/nginx/sites-enabled/$name"
+}
+
+install -d -m 755 /var/www/certbot
+rm -f /etc/nginx/sites-enabled/default
+site "$API_HOST" showcase-api
+site "$ADMIN_HOST" showcase-admin   # uses the upstream and rate-limit zone of showcase-api
 install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
 printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
 chmod 755 /etc/letsencrypt/renewal-hooks/deploy/reload-nginx
@@ -152,4 +163,5 @@ nginx -t -q && systemctl reload nginx
 systemctl enable --now certbot.timer >/dev/null
 
 log "done"
-echo "Next: fill the CHANGE_ME values in $APP_DIR/.env.prod, then deploy a tag via CI."
+echo "Next: fill the CHANGE_ME values in $APP_DIR/.env.prod (first run only), then deploy a tag via CI."
+echo "Admin UI: https://$ADMIN_HOST (served once a release with the admin image is deployed)."

@@ -64,10 +64,21 @@ npm run gen:types          # after a backend API change: openapi.json + src/api/
 
 ## Deploy
 
-`npm run build` produces a static single-page app in `dist/`. Host it anywhere that serves
-static files with an SPA fallback (every unknown path → `index.html`), e.g. Cloudflare Pages
-on `admin.example.com`. Put it behind Cloudflare Access (or similar) as a second layer; the
-API enforces roles either way.
+Production runs the admin as a container next to the API (`admin/Dockerfile`: static build
+served by unprivileged nginx). CI builds `ghcr.io/<owner>/showcase-admin` with the same tag
+as the API image and `infra/scripts/deploy.sh` starts both. Host nginx serves the app on the
+admin hostname and proxies `/admin/v1` on it to the API, so the app calls the API on its own
+origin (`VITE_API_URL` stays empty, no CORS). Details: `docs/runbooks/deploy.md` → Admin UI.
+
+| | |
+| --- | --- |
+| URL | `https://admin.2-29-168-64.sslip.io` |
+| Security headers | `nginx.conf`: CSP (`script-src 'self'`, `connect-src 'self'`), HSTS, frame denial |
+| Caching | `/assets/*` (content-hashed) for a year; the app shell is revalidated on every load |
+
+To serve the static build elsewhere instead (e.g. Cloudflare Pages): `npm run build` with
+`VITE_API_URL=https://<api host>`, an SPA fallback to `index.html`, and the admin origin in
+the backend's `CORS_ALLOW_ORIGINS`.
 
 ## Layout
 

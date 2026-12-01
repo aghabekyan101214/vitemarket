@@ -4,8 +4,10 @@
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 #
 # Traffic path (current):  client -> host nginx (TLS, infra/nginx/showcase-api.conf) -> 127.0.0.1:8000 -> api
+# Admin UI:  client -> host nginx (infra/nginx/showcase-admin.conf) -> 127.0.0.1:8081 -> admin,
+#            and /admin/v1 on the admin hostname -> api (same origin, no CORS)
 # Traffic path (planned, CLOUDFLARE_PLAN.md):  Cloudflare edge -> Tunnel (`--profile tunnel`) -> api:8000
-# Only 127.0.0.1:8000 is published, so the API is never reachable around nginx.
+# Only loopback ports are published, so nothing is reachable around nginx.
 # Deploys: CI runs infra/scripts/deploy.sh over SSH (docs/runbooks/deploy.md).
 # Images/media live in Cloudflare R2 (no storage container here).
 # Visitors hit the statically generated Next.js sites, not this API.
@@ -116,6 +118,25 @@ services:
         limits:
           cpus: "0.5"
           memory: 256m
+
+  # Admin UI: static files from unprivileged nginx. Same tag as the API (built by the same CI
+  # run from the same commit), so the UI always matches the API it talks to.
+  admin:
+    image: ${ADMIN_IMAGE:-ghcr.io/aghabekyan101214/showcase-admin}:${API_TAG:?set API_TAG}
+    build:
+      context: ./admin
+    ports:
+      - "127.0.0.1:8081:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64m
+    logging: *logging
+    restart: unless-stopped
 
   # Cloudflare Tunnel: route e.g. api.<your-admin-domain> -> http://api:8000 in the CF dashboard.
   # Off until a domain is on Cloudflare: start with `--profile tunnel` and set CLOUDFLARE_TUNNEL_TOKEN.

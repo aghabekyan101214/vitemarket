@@ -6,16 +6,21 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main`:
 
 1. lint and types;
 2. tests (real Postgres and SeaweedFS), plus a migration drift check;
-3. builds the production image for amd64 + arm64 and pushes
-   `ghcr.io/<owner>/showcase-api:<YYYY.MM.DD>-<sha7>` (and `:main`);
+3. builds the production images for amd64 + arm64 and pushes
+   `ghcr.io/<owner>/showcase-api:<YYYY.MM.DD>-<sha7>` and
+   `ghcr.io/<owner>/showcase-admin:<same tag>` (and `:main`); the admin UI job also checks
+   that `admin/src/api/schema.ts` matches the backend's OpenAPI;
 4. **deploys it**: job `deploy` (GitHub environment `prod`) SSHes to the VM as `deploy` and
    sends only the tag. The key is pinned to `/usr/local/bin/showcase-deploy` in
    `~deploy/.ssh/authorized_keys`, which checks out that commit and runs
-   `infra/scripts/deploy.sh`: pull, `up -d` (migrate first), wait for the api healthcheck,
-   and roll api/worker back to the previous tag if the new one is not healthy.
+   `infra/scripts/deploy.sh`: pull, `up -d` (migrate first), wait for the api and admin
+   healthchecks, and roll api/worker/admin back to the previous tag if the new one is not
+   healthy.
 
 GitHub environment `prod` secrets: `HOST` (VM IP), `USERNAME` (`deploy`), `PRIVATE_KEY`
-(the CI deploy key). The image is public on GHCR, so the VM needs no registry login.
+(the CI deploy key). Both images are public on GHCR, so the VM needs no registry login.
+A new GHCR package starts private: after the first push of `showcase-admin`, set it public
+once (GitHub → profile → Packages → showcase-admin → Package settings → Change visibility).
 
 ### Production VM
 
@@ -23,8 +28,9 @@ GitHub environment `prod` secrets: `HOST` (VM IP), `USERNAME` (`deploy`), `PRIVA
 | --- | --- |
 | Host | Hetzner `2.29.168.64` (Ubuntu 26.04, arm64), set up by `infra/scripts/server-setup.sh` |
 | App | `/srv/showcase` (checkout owned by `deploy`), secrets in `/srv/showcase/.env.prod` (600) |
-| Ingress | host nginx (`infra/nginx/showcase-api.conf`) → `127.0.0.1:8000`; ufw allows 22/80/443 only |
+| Ingress | host nginx: `infra/nginx/showcase-api.conf` → `127.0.0.1:8000` (api), `infra/nginx/showcase-admin.conf` → `127.0.0.1:8081` (admin UI) and `/admin/v1` → api; ufw allows 22/80/443 only |
 | API URL | `https://api.2-29-168-64.sslip.io` (temporary sslip.io name; Let's Encrypt, `certbot.timer`) |
+| Admin UI | `https://admin.2-29-168-64.sslip.io` (same origin as its API calls: no CORS) |
 | Media | R2 `showcase-media`, public via its r2.dev URL until a media domain exists |
 
 Manual deploy or redeploy of a tag (same path CI takes):
@@ -50,6 +56,23 @@ $C run --rm migrate python -m app.cli create-admin --email you@example.com
 
 Sites keep serving throughout: visitors hit static pages on the CDN, not this API. A
 restart only briefly delays admin calls and publishing.
+
+### Admin UI
+
+The `admin` service (`admin/Dockerfile`: static build, unprivileged nginx, read-only) runs the
+same tag as the API, so the UI always matches the API it calls. Host nginx serves it on the
+admin hostname and proxies `/admin/v1` there to the API, with the same login rate limit.
+
+First time on a VM (or after changing the admin hostname): deploy a release that contains the
+admin service, then re-run the idempotent setup as root, which issues the admin certificate
+and installs the nginx site:
+
+```bash
+bash /srv/showcase/infra/scripts/server-setup.sh     # ADMIN_HOST=… to override the hostname
+```
+
+Sign in with a user created by `create-admin` (above). Optionally put the admin hostname
+behind Cloudflare Access once it is on Cloudflare.
 
 ## Migrations policy
 

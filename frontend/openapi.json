@@ -2149,6 +2149,7 @@
           "admin: products"
         ],
         "summary": "Search the catalog",
+        "description": "Site editors see shared products and the exclusive products of their websites.",
         "operationId": "list_products_admin_v1_products_get",
         "security": [
           {
@@ -2215,6 +2216,66 @@
             "description": "Assigned to"
           },
           {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "shared",
+                    "exclusive"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`shared`: catalog products; `exclusive`: owned by one website",
+              "title": "Scope"
+            },
+            "description": "`shared`: catalog products; `exclusive`: owned by one website"
+          },
+          {
+            "name": "owner_website_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclusive to this website",
+              "title": "Owner Website Id"
+            },
+            "description": "Exclusive to this website"
+          },
+          {
+            "name": "assignable_to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Can be added to this website (shared or its own) and isn't yet",
+              "title": "Assignable To"
+            },
+            "description": "Can be added to this website (shared or its own) and isn't yet"
+          },
+          {
             "name": "page",
             "in": "query",
             "required": false,
@@ -2265,7 +2326,8 @@
         "tags": [
           "admin: products"
         ],
-        "summary": "Create Product",
+        "summary": "Create a shared or a website-exclusive product",
+        "description": "Shared products need the admin or catalog_manager role. With `owner_website_id` the\nproduct is exclusive to that website, and its site editors may create it too.",
         "operationId": "create_product_admin_v1_products_post",
         "security": [
           {
@@ -2357,7 +2419,7 @@
         "tags": [
           "admin: products"
         ],
-        "summary": "Update shared product data",
+        "summary": "Update product data or scope",
         "description": "Republishes every website the product is assigned to.",
         "operationId": "update_product_admin_v1_products__product_id__patch",
         "security": [
@@ -2397,6 +2459,52 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Can't become exclusive: used by other websites"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin: products"
+        ],
+        "summary": "Delete a product",
+        "description": "Removes translations, images and SEO overrides too. A shared product must first be\nremoved from every website (or archived instead); an exclusive product is removed\nfrom its website along with it.",
+        "operationId": "delete_product_admin_v1_products__product_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Product Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Still used by a website other than its owner"
           },
           "422": {
             "description": "Validation Error",
@@ -2858,6 +2966,9 @@
               }
             }
           },
+          "409": {
+            "description": "The product is exclusive to another website"
+          },
           "422": {
             "description": "Visible products need a default-locale translation"
           }
@@ -2899,6 +3010,9 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "Exclusive products can't leave their website"
           },
           "422": {
             "description": "Validation Error",
@@ -2969,7 +3083,7 @@
           "admin: media"
         ],
         "summary": "Upload a product image",
-        "description": "Metadata (EXIF/GPS) is stripped and orientation applied. Appended after existing\nimages; the object key is immutable and cached for a year.",
+        "description": "Metadata (EXIF/GPS) is stripped and orientation applied. Appended after existing\nimages; the object key is immutable and cached for a year. Images belong to the product,\nso every website showing it shows the same images.",
         "operationId": "upload_image_admin_v1_products__product_id__images_post",
         "security": [
           {
@@ -3764,6 +3878,31 @@
             "type": "boolean",
             "title": "Has Default Translation"
           },
+          "is_exclusive": {
+            "type": "boolean",
+            "title": "Is Exclusive",
+            "description": "The product belongs to this website only"
+          },
+          "missing_locales": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Locales",
+            "description": "Website locales without a translation (shown in the default locale there)"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url",
+            "description": "Primary image"
+          },
           "position": {
             "type": "integer",
             "title": "Position"
@@ -3784,6 +3923,9 @@
           "status",
           "name",
           "has_default_translation",
+          "is_exclusive",
+          "missing_locales",
+          "image_url",
           "position",
           "is_visible",
           "is_featured"
@@ -5241,6 +5383,19 @@
             },
             "type": "object",
             "title": "Translations"
+          },
+          "owner_website_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Id",
+            "description": "Omit for a shared catalog product. A website id makes the product exclusive to that website: it is assigned there at once (visible when it has a translation in the website's default locale) and can never be shown elsewhere."
           }
         },
         "additionalProperties": false,
@@ -5266,6 +5421,15 @@
               },
               "en": {
                 "name": "Oak Lounge Chair"
+              }
+            }
+          },
+          {
+            "owner_website_id": "01a1cbcf-db46-7e02-916e-4880d2a1b5c7",
+            "sku": "NH-AT-SAUNA-BENCH",
+            "translations": {
+              "de": {
+                "name": "Saunabank aus Zirbe"
               }
             }
           }
@@ -5333,7 +5497,16 @@
                 "type": "null"
               }
             ],
-            "title": "Description"
+            "title": "Description",
+            "description": "Sanitized HTML"
+          },
+          "specs": {
+            "items": {
+              "$ref": "#/components/schemas/Spec"
+            },
+            "type": "array",
+            "title": "Specs",
+            "description": "Specification table (key:value pairs) in the translation's language, in display order"
           },
           "attributes": {
             "additionalProperties": true,
@@ -5378,6 +5551,7 @@
           "is_featured",
           "image",
           "description",
+          "specs",
           "attributes",
           "translated_attributes",
           "images",
@@ -5455,6 +5629,50 @@
             "type": "object",
             "title": "Names"
           },
+          "owner_website_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Id",
+            "description": "Set for website-exclusive products"
+          },
+          "owner_website_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Key"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url",
+            "description": "Primary image"
+          },
+          "website_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Website Keys",
+            "description": "Websites the product is assigned to"
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -5467,6 +5685,10 @@
           "sku",
           "status",
           "names",
+          "owner_website_id",
+          "owner_website_key",
+          "image_url",
+          "website_keys",
           "updated_at"
         ],
         "title": "ProductListItem"
@@ -5490,6 +5712,30 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Attributes"
+          },
+          "owner_website_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Id",
+            "description": "Set for website-exclusive products"
+          },
+          "owner_website_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Key"
           },
           "created_at": {
             "type": "string",
@@ -5522,6 +5768,8 @@
           "sku",
           "status",
           "attributes",
+          "owner_website_id",
+          "owner_website_key",
           "created_at",
           "updated_at",
           "translations",
@@ -5671,6 +5919,19 @@
               }
             ],
             "title": "Status"
+          },
+          "owner_website_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Website Id",
+            "description": "Change the scope (admin/catalog_manager): a website id makes the product exclusive to that website (it must not be assigned anywhere else), `null` makes it a shared catalog product. Omit to keep the scope."
           }
         },
         "additionalProperties": false,
@@ -5682,7 +5943,8 @@
               "finish": "oiled",
               "material": "oak"
             }
-          }
+          },
+          {}
         ]
       },
       "PublishJobOut": {
@@ -6478,6 +6740,54 @@
         ],
         "title": "SitemapEntry"
       },
+      "Spec": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "Spec"
+      },
+      "SpecItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name",
+            "examples": [
+              "Material"
+            ]
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Value",
+            "examples": [
+              "Massive Eiche"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "SpecItem",
+        "description": "One row of a product's specification table, in the translation's language."
+      },
       "TextBlock": {
         "properties": {
           "type": {
@@ -6738,6 +7048,50 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "logo_dark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Dark Url"
+          },
+          "favicon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Favicon Url"
+          },
+          "og_default_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Og Default Image Url"
           }
         },
         "type": "object",
@@ -6914,10 +7268,20 @@
             ],
             "title": "Description"
           },
+          "specs": {
+            "items": {
+              "$ref": "#/components/schemas/SpecItem"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Specs",
+            "description": "Ordered key:value pairs shown as the product's specification table"
+          },
           "attributes": {
             "additionalProperties": true,
             "type": "object",
-            "title": "Attributes"
+            "title": "Attributes",
+            "description": "Localized machine-readable data (not displayed)"
           }
         },
         "additionalProperties": false,
@@ -6928,12 +7292,19 @@
         "title": "TranslationIn",
         "examples": [
           {
-            "attributes": {
-              "care": "Mit Öl pflegen"
-            },
             "description": "<p>Massive Eiche, von Hand geölt.</p>",
             "name": "Eichen-Loungesessel",
-            "short_description": "In Skandinavien entworfen."
+            "short_description": "In Skandinavien entworfen.",
+            "specs": [
+              {
+                "name": "Material",
+                "value": "Massive Eiche"
+              },
+              {
+                "name": "Breite",
+                "value": "78 cm"
+              }
+            ]
           }
         ]
       },
@@ -6973,6 +7344,13 @@
             ],
             "title": "Description"
           },
+          "specs": {
+            "items": {
+              "$ref": "#/components/schemas/SpecItem"
+            },
+            "type": "array",
+            "title": "Specs"
+          },
           "attributes": {
             "additionalProperties": true,
             "type": "object",
@@ -6991,6 +7369,7 @@
           "slug",
           "short_description",
           "description",
+          "specs",
           "attributes",
           "updated_at"
         ],
@@ -7357,6 +7736,16 @@
             ],
             "title": "Primary Host"
           },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebsiteStats"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -7391,6 +7780,42 @@
           "has_unpublished_changes"
         ],
         "title": "WebsiteOut"
+      },
+      "WebsiteStats": {
+        "properties": {
+          "domains": {
+            "type": "integer",
+            "title": "Domains"
+          },
+          "active_domains": {
+            "type": "integer",
+            "title": "Active Domains"
+          },
+          "products": {
+            "type": "integer",
+            "title": "Products",
+            "description": "Products assigned to the website"
+          },
+          "visible_products": {
+            "type": "integer",
+            "title": "Visible Products",
+            "description": "Assigned, visible and active"
+          },
+          "exclusive_products": {
+            "type": "integer",
+            "title": "Exclusive Products",
+            "description": "Products that belong to this website only"
+          }
+        },
+        "type": "object",
+        "required": [
+          "domains",
+          "active_domains",
+          "products",
+          "visible_products",
+          "exclusive_products"
+        ],
+        "title": "WebsiteStats"
       },
       "WebsiteUpdate": {
         "properties": {

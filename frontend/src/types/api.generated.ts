@@ -558,10 +558,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search the catalog */
+        /**
+         * Search the catalog
+         * @description Site editors see shared products and the exclusive products of their websites.
+         */
         get: operations["list_products_admin_v1_products_get"];
         put?: never;
-        /** Create Product */
+        /**
+         * Create a shared or a website-exclusive product
+         * @description Shared products need the admin or catalog_manager role. With `owner_website_id` the
+         *     product is exclusive to that website, and its site editors may create it too.
+         */
         post: operations["create_product_admin_v1_products_post"];
         delete?: never;
         options?: never;
@@ -580,11 +587,17 @@ export interface paths {
         get: operations["get_product_admin_v1_products__product_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a product
+         * @description Removes translations, images and SEO overrides too. A shared product must first be
+         *     removed from every website (or archived instead); an exclusive product is removed
+         *     from its website along with it.
+         */
+        delete: operations["delete_product_admin_v1_products__product_id__delete"];
         options?: never;
         head?: never;
         /**
-         * Update shared product data
+         * Update product data or scope
          * @description Republishes every website the product is assigned to.
          */
         patch: operations["update_product_admin_v1_products__product_id__patch"];
@@ -727,7 +740,8 @@ export interface paths {
         /**
          * Upload a product image
          * @description Metadata (EXIF/GPS) is stripped and orientation applied. Appended after existing
-         *     images; the object key is immutable and cached for a year.
+         *     images; the object key is immutable and cached for a year. Images belong to the product,
+         *     so every website showing it shows the same images.
          */
         post: operations["upload_image_admin_v1_products__product_id__images_post"];
         delete?: never;
@@ -929,6 +943,21 @@ export interface components {
             name: string | null;
             /** Has Default Translation */
             has_default_translation: boolean;
+            /**
+             * Is Exclusive
+             * @description The product belongs to this website only
+             */
+            is_exclusive: boolean;
+            /**
+             * Missing Locales
+             * @description Website locales without a translation (shown in the default locale there)
+             */
+            missing_locales: string[];
+            /**
+             * Image Url
+             * @description Primary image
+             */
+            image_url: string | null;
             /** Position */
             position: number;
             /** Is Visible */
@@ -1474,6 +1503,15 @@ export interface components {
          *         }
          *       }
          *     }
+         * @example {
+         *       "owner_website_id": "01a1cbcf-db46-7e02-916e-4880d2a1b5c7",
+         *       "sku": "NH-AT-SAUNA-BENCH",
+         *       "translations": {
+         *         "de": {
+         *           "name": "Saunabank aus Zirbe"
+         *         }
+         *       }
+         *     }
          */
         ProductCreate: {
             /**
@@ -1489,6 +1527,11 @@ export interface components {
             translations?: {
                 [key: string]: components["schemas"]["TranslationIn"];
             };
+            /**
+             * Owner Website Id
+             * @description Omit for a shared catalog product. A website id makes the product exclusive to that website: it is assigned there at once (visible when it has a translation in the website's default locale) and can never be shown elsewhere.
+             */
+            owner_website_id?: string | null;
         };
         /** ProductDetail */
         ProductDetail: {
@@ -1515,8 +1558,16 @@ export interface components {
             /** Is Featured */
             is_featured: boolean;
             image: components["schemas"]["Image"] | null;
-            /** Description */
+            /**
+             * Description
+             * @description Sanitized HTML
+             */
             description: string | null;
+            /**
+             * Specs
+             * @description Specification table (key:value pairs) in the translation's language, in display order
+             */
+            specs: components["schemas"]["Spec"][];
             /**
              * Attributes
              * @description Shared, language-neutral attributes
@@ -1568,6 +1619,23 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * Owner Website Id
+             * @description Set for website-exclusive products
+             */
+            owner_website_id: string | null;
+            /** Owner Website Key */
+            owner_website_key: string | null;
+            /**
+             * Image Url
+             * @description Primary image
+             */
+            image_url: string | null;
+            /**
+             * Website Keys
+             * @description Websites the product is assigned to
+             */
+            website_keys: string[];
+            /**
              * Updated At
              * Format: date-time
              */
@@ -1588,6 +1656,13 @@ export interface components {
             attributes: {
                 [key: string]: unknown;
             };
+            /**
+             * Owner Website Id
+             * @description Set for website-exclusive products
+             */
+            owner_website_id: string | null;
+            /** Owner Website Key */
+            owner_website_key: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1648,6 +1723,7 @@ export interface components {
          *         "material": "oak"
          *       }
          *     }
+         * @example {}
          */
         ProductUpdate: {
             /** Sku */
@@ -1658,6 +1734,11 @@ export interface components {
             } | null;
             /** Status */
             status?: ("active" | "archived") | null;
+            /**
+             * Owner Website Id
+             * @description Change the scope (admin/catalog_manager): a website id makes the product exclusive to that website (it must not be assigned anywhere else), `null` makes it a shared catalog product. Omit to keep the scope.
+             */
+            owner_website_id?: string | null;
         };
         /** PublishJobOut */
         PublishJobOut: {
@@ -1926,6 +2007,29 @@ export interface components {
             /** Alternates */
             alternates: components["schemas"]["Alternate"][];
         };
+        /** Spec */
+        Spec: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+        };
+        /**
+         * SpecItem
+         * @description One row of a product's specification table, in the translation's language.
+         */
+        SpecItem: {
+            /**
+             * Name
+             * @example Material
+             */
+            name: string;
+            /**
+             * Value
+             * @example Massive Eiche
+             */
+            value: string;
+        };
         /** TextBlock */
         TextBlock: {
             /**
@@ -2006,6 +2110,14 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Logo Dark Url */
+            logo_dark_url?: string | null;
+            /** Favicon Url */
+            favicon_url?: string | null;
+            /** Og Default Image Url */
+            og_default_image_url?: string | null;
         };
         /** ThemeTokens */
         ThemeTokens: {
@@ -2079,12 +2191,19 @@ export interface components {
         /**
          * TranslationIn
          * @example {
-         *       "attributes": {
-         *         "care": "Mit Öl pflegen"
-         *       },
          *       "description": "<p>Massive Eiche, von Hand geölt.</p>",
          *       "name": "Eichen-Loungesessel",
-         *       "short_description": "In Skandinavien entworfen."
+         *       "short_description": "In Skandinavien entworfen.",
+         *       "specs": [
+         *         {
+         *           "name": "Material",
+         *           "value": "Massive Eiche"
+         *         },
+         *         {
+         *           "name": "Breite",
+         *           "value": "78 cm"
+         *         }
+         *       ]
          *     }
          */
         TranslationIn: {
@@ -2099,7 +2218,15 @@ export interface components {
             short_description?: string | null;
             /** Description */
             description?: string | null;
-            /** Attributes */
+            /**
+             * Specs
+             * @description Ordered key:value pairs shown as the product's specification table
+             */
+            specs?: components["schemas"]["SpecItem"][];
+            /**
+             * Attributes
+             * @description Localized machine-readable data (not displayed)
+             */
             attributes?: {
                 [key: string]: unknown;
             };
@@ -2116,6 +2243,8 @@ export interface components {
             short_description: string | null;
             /** Description */
             description: string | null;
+            /** Specs */
+            specs: components["schemas"]["SpecItem"][];
             /** Attributes */
             attributes: {
                 [key: string]: unknown;
@@ -2267,6 +2396,7 @@ export interface components {
             published_at: string | null;
             /** Primary Host */
             primary_host?: string | null;
+            stats?: components["schemas"]["WebsiteStats"] | null;
             /**
              * Created At
              * Format: date-time
@@ -2279,6 +2409,28 @@ export interface components {
             updated_at: string;
             /** Has Unpublished Changes */
             readonly has_unpublished_changes: boolean;
+        };
+        /** WebsiteStats */
+        WebsiteStats: {
+            /** Domains */
+            domains: number;
+            /** Active Domains */
+            active_domains: number;
+            /**
+             * Products
+             * @description Products assigned to the website
+             */
+            products: number;
+            /**
+             * Visible Products
+             * @description Assigned, visible and active
+             */
+            visible_products: number;
+            /**
+             * Exclusive Products
+             * @description Products that belong to this website only
+             */
+            exclusive_products: number;
         };
         /**
          * WebsiteUpdate
@@ -3646,6 +3798,12 @@ export interface operations {
                 status?: ("active" | "archived") | null;
                 /** @description Assigned to */
                 website_id?: string | null;
+                /** @description `shared`: catalog products; `exclusive`: owned by one website */
+                scope?: ("shared" | "exclusive") | null;
+                /** @description Exclusive to this website */
+                owner_website_id?: string | null;
+                /** @description Can be added to this website (shared or its own) and isn't yet */
+                assignable_to?: string | null;
                 page?: number;
                 page_size?: number;
             };
@@ -3739,6 +3897,42 @@ export interface operations {
             };
         };
     };
+    delete_product_admin_v1_products__product_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Still used by a website other than its owner */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_product_admin_v1_products__product_id__patch: {
         parameters: {
             query?: never;
@@ -3762,6 +3956,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProductOut"];
                 };
+            };
+            /** @description Can't become exclusive: used by other websites */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4047,6 +4248,13 @@ export interface operations {
                     "application/json": components["schemas"]["AssignmentOut"];
                 };
             };
+            /** @description The product is exclusive to another website */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Visible products need a default-locale translation */
             422: {
                 headers: {
@@ -4070,6 +4278,13 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Exclusive products can't leave their website */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
