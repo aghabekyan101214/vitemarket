@@ -215,7 +215,7 @@ async def get_theme(ctx: Ctx, website_id: uuid.UUID, response: Response) -> Them
     row = await service.get_theme(ctx.session, website)
     await ctx.session.commit()  # persists a lazily created default theme
     response.headers["ETag"] = version_etag(row.version)
-    return ThemeOut.model_validate(row)
+    return ThemeOut.build(row, ctx.settings)
 
 
 @theme.put(
@@ -237,7 +237,7 @@ async def put_theme(
     row = await service.update_theme(ctx, website, body.tokens, if_match=if_match)
     await ctx.commit()
     response.headers["ETag"] = version_etag(row.version)
-    return ThemeOut.model_validate(row)
+    return ThemeOut.build(row, ctx.settings)
 
 
 router.include_router(websites)

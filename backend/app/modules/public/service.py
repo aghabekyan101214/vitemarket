@@ -378,6 +378,7 @@ class SiteReadService:
         return s.ProductDetail(
             **summary.model_dump(),
             description=translation.description,
+            specs=[s.Spec(name=spec["name"], value=spec["value"]) for spec in translation.specs],
             attributes=product.attributes,
             translated_attributes=translation.attributes,
             images=[self._image(img, chain, row.name) for img in images],

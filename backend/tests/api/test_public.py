@@ -218,6 +218,12 @@ async def test_product_detail(api: httpx.AsyncClient) -> None:
     body = await _json(api, f"{DE}/products/oak-lounge-chair?locale=en")
     assert body["name"] == "Oak Lounge Chair"
     assert body["attributes"]["material"] == "oak"
+    x = " \N{MULTIPLICATION SIGN} "
+    assert body["specs"] == [
+        {"name": "Material", "value": "Solid oak"},
+        {"name": f"Dimensions (W{x}D{x}H)", "value": f"78{x}82{x}76 cm"},
+        {"name": "Warranty", "value": "10 years"},
+    ]
     assert body["description"].startswith("The Oak Lounge Chair")
     assert {a["hreflang"]: a["href"] for a in body["alternates"]} == {
         "de-DE": "https://nordic-home-de.localhost/products/eichen-loungesessel",

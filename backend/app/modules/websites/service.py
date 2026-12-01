@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import Conflict, NotFound, PreconditionFailed, ValidationFailed
 from app.modules.audit.service import diff, snapshot
-from app.modules.catalog.models import Product, ProductTranslation, WebsiteProduct
+from app.modules.catalog.models import Product, ProductStatus, ProductTranslation, WebsiteProduct
 from app.modules.context import MutationContext
 from app.modules.publishing import impact
 from app.modules.websites.dns import TxtResolver, verification_record_name
@@ -35,6 +35,7 @@ from app.modules.websites.schemas import (
     ThemeTokens,
     WebsiteCreate,
     WebsiteOut,
+    WebsiteStats,
     WebsiteUpdate,
 )
 
@@ -70,11 +71,52 @@ async def _primary_hosts(
     return {wid: host for wid, host in rows}
 
 
+async def _stats(
+    session: AsyncSession, website_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, WebsiteStats]:
+    """Domain and product counts per website (two grouped queries)."""
+    ids = list(website_ids)
+    counts: dict[uuid.UUID, dict[str, int]] = {wid: {} for wid in ids}
+    for wid, total, active in await session.execute(
+        select(
+            WebsiteDomain.website_id,
+            func.count(),
+            func.count().filter(WebsiteDomain.status == DomainStatus.ACTIVE),
+        )
+        .where(WebsiteDomain.website_id.in_(ids))
+        .group_by(WebsiteDomain.website_id)
+    ):
+        counts[wid].update(domains=total, active_domains=active)
+    for wid, total, visible, exclusive in await session.execute(
+        select(
+            WebsiteProduct.website_id,
+            func.count(),
+            func.count().filter(
+                WebsiteProduct.is_visible.is_(True), Product.status == ProductStatus.ACTIVE
+            ),
+            func.count().filter(Product.owner_website_id == WebsiteProduct.website_id),
+        )
+        .join(Product, Product.id == WebsiteProduct.product_id)
+        .where(WebsiteProduct.website_id.in_(ids))
+        .group_by(WebsiteProduct.website_id)
+    ):
+        counts[wid].update(products=total, visible_products=visible, exclusive_products=exclusive)
+    zero = {
+        "domains": 0,
+        "active_domains": 0,
+        "products": 0,
+        "visible_products": 0,
+        "exclusive_products": 0,
+    }
+    return {wid: WebsiteStats(**{**zero, **c}) for wid, c in counts.items()}
+
+
 async def website_out(session: AsyncSession, website: Website) -> WebsiteOut:
     await session.refresh(website)  # content_version/updated_at are set by the database
     hosts = await _primary_hosts(session, [website.id])
+    stats = await _stats(session, [website.id])
     return WebsiteOut.model_validate(website).model_copy(
-        update={"primary_host": hosts.get(website.id)}
+        update={"primary_host": hosts.get(website.id), "stats": stats[website.id]}
     )
 
 
@@ -104,8 +146,11 @@ async def list_websites(ctx: MutationContext) -> list[WebsiteOut]:
         stmt = stmt.where(Website.id.in_(ids))
     websites = list(await ctx.session.scalars(stmt))
     hosts = await _primary_hosts(ctx.session, [w.id for w in websites])
+    stats = await _stats(ctx.session, [w.id for w in websites])
     return [
-        WebsiteOut.model_validate(w).model_copy(update={"primary_host": hosts.get(w.id)})
+        WebsiteOut.model_validate(w).model_copy(
+            update={"primary_host": hosts.get(w.id), "stats": stats[w.id]}
+        )
         for w in websites
     ]
 

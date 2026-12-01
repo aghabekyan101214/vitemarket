@@ -1,7 +1,8 @@
 # Runbook: add a new website
 
 A new showcase site needs **no code change and no deploy**: everything below is data,
-entered through the admin API (or an admin UI built on it). The whole flow is covered by
+entered in the admin UI ([`admin/`](../../admin/README.md): Websites → New website, then
+the Domains, Products and Settings tabs) or through the admin API directly, as shown below. The whole flow is covered by
 the test `backend/tests/admin/test_onboarding_e2e.py`. If that test passes, this runbook
 works.
 

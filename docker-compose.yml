@@ -20,7 +20,7 @@ x-backend-env: &backend-env
   DB_MAX_OVERFLOW: "5"
   JWT_SECRET: local-dev-jwt-secret-change-me-0123456789
   JWT_ACCESS_TTL_MINUTES: "60"
-  CORS_ALLOW_ORIGINS: http://localhost:3000,http://localhost:3001
+  CORS_ALLOW_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:5173,http://localhost:4173
   # --- object storage (SeaweedFS locally, R2 in prod) ---
   STORAGE_ENDPOINT_URL: http://storage:8333
   STORAGE_REGION: us-east-1

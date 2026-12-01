@@ -63,10 +63,18 @@ async def _republish(ctx: MutationContext, product_id: uuid.UUID) -> None:
     await mark_product_changed(ctx, product_id, [await product_slugs(ctx.session, product_id)])
 
 
+async def _require_image_write(ctx: MutationContext, product_id: uuid.UUID) -> None:
+    """Images follow their product: catalog roles, or editors of an exclusive product's site."""
+    owner = await ctx.session.scalar(
+        select(Product.owner_website_id).where(Product.id == product_id)
+    )
+    ctx.principal.require_product_write(owner)
+
+
 async def add_product_image(
     ctx: MutationContext, storage: Storage, product: Product, data: bytes, alt: AltText
 ) -> ProductImage:
-    ctx.principal.require_catalog_write()
+    ctx.principal.require_product_write(product.owner_website_id)
     image = await media.process_upload(data, ctx.settings)
     key = media.product_image_key(product.id, image.extension)
     await media.store(storage, key, image)
@@ -103,7 +111,7 @@ async def add_product_image(
 
 
 async def update_alt(ctx: MutationContext, img: ProductImage, alt: AltText) -> ProductImage:
-    ctx.principal.require_catalog_write()
+    await _require_image_write(ctx, img.product_id)
     before = dict(img.alt)
     img.alt = alt
     await ctx.session.flush()
@@ -116,7 +124,7 @@ async def update_alt(ctx: MutationContext, img: ProductImage, alt: AltText) -> P
 async def reorder_images(
     ctx: MutationContext, product: Product, image_ids: Sequence[uuid.UUID]
 ) -> list[ProductImage]:
-    ctx.principal.require_catalog_write()
+    ctx.principal.require_product_write(product.owner_website_id)
     images = {img.id: img for img in await list_images(ctx.session, product.id)}
     if len(set(image_ids)) != len(image_ids) or set(image_ids) != set(images):
         raise ValidationFailed(
@@ -138,7 +146,7 @@ async def reorder_images(
 
 async def delete_image(ctx: MutationContext, img: ProductImage) -> None:
     """The row goes now; the object is purged after the retention period."""
-    ctx.principal.require_catalog_write()
+    await _require_image_write(ctx, img.product_id)
     ctx.audit(
         "image.delete",
         "product_image",

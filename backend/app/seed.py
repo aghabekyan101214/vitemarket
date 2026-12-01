@@ -1,4 +1,5 @@
-"""Development seed data: 2 websites, 3 locales (de, en, fr), 10 shared products.
+"""Development seed data: 2 websites, 3 locales (de, en, fr), 10 products: 8 shared and one
+exclusive product per website (NH-TABLE-ASH on the DE site, NH-VASE-CERAMIC on the FR site).
 
 Idempotent: every row is upserted by its natural key, so running the seed again updates the
 demo data in place without creating duplicates. Never run against production (enforced by
@@ -33,7 +34,7 @@ DEV_ADMIN_EMAIL = "admin@example.com"
 DEV_ADMIN_PASSWORD = "admin-password-123"  # local development only  # noqa: S105
 
 # --------------------------------------------------------------------------------------
-# Products: sku, attributes, names per locale
+# Products: sku, attributes, names per locale, optional owner website (= exclusive)
 # --------------------------------------------------------------------------------------
 PRODUCTS: list[dict[str, Any]] = [
     {
@@ -47,6 +48,7 @@ PRODUCTS: list[dict[str, Any]] = [
     },
     {
         "sku": "NH-TABLE-ASH",
+        "owner": "nordic-home-de",
         "attributes": {"material": "ash", "dimensions_cm": [200, 95, 74]},
         "names": {
             "en": "Ash Dining Table",
@@ -115,6 +117,7 @@ PRODUCTS: list[dict[str, Any]] = [
     },
     {
         "sku": "NH-VASE-CERAMIC",
+        "owner": "nordic-home-fr",
         "attributes": {"material": "ceramic", "dimensions_cm": [18, 18, 32]},
         "names": {"en": "Ceramic Vase", "de": "Keramikvase", "fr": "Vase en céramique"},
     },
@@ -133,6 +136,38 @@ _LONG = {
     "fr": "{name} associe des matériaux authentiques à des lignes épurées. Chaque pièce est "
     "finie à la main dans de petits ateliers, à partir de matériaux d'origine responsable.",
 }
+
+_MATERIALS = {
+    "oak": {"en": "Solid oak", "de": "Massive Eiche", "fr": "Chêne massif"},
+    "ash": {"en": "Solid ash", "de": "Massive Esche", "fr": "Frêne massif"},
+    "linen": {"en": "Linen and steel", "de": "Leinen und Stahl", "fr": "Lin et acier"},
+    "wool": {"en": "Wool upholstery", "de": "Wollbezug", "fr": "Revêtement en laine"},
+    "pine": {"en": "Solid pine", "de": "Massive Kiefer", "fr": "Pin massif"},
+    "jute": {"en": "Natural jute", "de": "Naturjute", "fr": "Jute naturel"},
+    "birch": {"en": "Solid birch", "de": "Massive Birke", "fr": "Bouleau massif"},
+    "walnut": {"en": "Solid walnut", "de": "Massiver Nussbaum", "fr": "Noyer massif"},
+    "brass": {"en": "Brass", "de": "Messing", "fr": "Laiton"},
+    "ceramic": {"en": "Glazed ceramic", "de": "Glasierte Keramik", "fr": "Céramique émaillée"},
+}
+_X = " \N{MULTIPLICATION SIGN} "
+# (material, dimensions, warranty label, warranty value) per locale
+_SPEC_LABELS = {
+    "en": ("Material", f"Dimensions (W{_X}D{_X}H)", "Warranty", "10 years"),
+    "de": ("Material", f"Maße (B{_X}T{_X}H)", "Garantie", "10 Jahre"),
+    "fr": ("Matériau", f"Dimensions (L{_X}P{_X}H)", "Garantie", "10 ans"),
+}
+
+
+def _specs(product: dict[str, Any], locale: str) -> list[dict[str, str]]:
+    """The localized specification table (ordered key:value pairs)."""
+    material, dimensions, warranty_label, warranty = _SPEC_LABELS[locale]
+    width, depth, height = product["attributes"]["dimensions_cm"]
+    return [
+        {"name": material, "value": _MATERIALS[product["attributes"]["material"]][locale]},
+        {"name": dimensions, "value": f"{width}{_X}{depth}{_X}{height} cm"},
+        {"name": warranty_label, "value": warranty},
+    ]
+
 
 # --------------------------------------------------------------------------------------
 # Websites
@@ -317,30 +352,7 @@ async def seed(session: AsyncSession) -> SeedSummary:
     """Upsert all demo data. Flushes but does not commit."""
     summary = SeedSummary()
 
-    product_ids: dict[str, uuid.UUID] = {}
-    for p in PRODUCTS:
-        (pid,) = await _upsert(
-            session, Product, {"sku": p["sku"], "attributes": p["attributes"]}, ["sku"]
-        )
-        product_ids[p["sku"]] = pid
-        summary.products += 1
-        for locale, name in p["names"].items():
-            fmt = {"name": name, "material": p["attributes"]["material"]}
-            await _upsert(
-                session,
-                ProductTranslation,
-                {
-                    "product_id": pid,
-                    "locale": locale,
-                    "name": name,
-                    "slug": slugify(name),
-                    "short_description": _SHORT[locale].format(**fmt),
-                    "description": _LONG[locale].format(**fmt),
-                },
-                ["product_id", "locale"],
-            )
-            summary.translations += 1
-
+    # Websites first: exclusive products reference their owner.
     for site in SITES:
         (wid,) = await _upsert(
             session,
@@ -363,6 +375,38 @@ async def seed(session: AsyncSession) -> SeedSummary:
             .values(content_version=Website.content_version + 1)
         )
         summary.websites += 1
+
+    product_ids: dict[str, uuid.UUID] = {}
+    for p in PRODUCTS:
+        owner = summary.website_ids[p["owner"]] if p.get("owner") else None
+        (pid,) = await _upsert(
+            session,
+            Product,
+            {"sku": p["sku"], "attributes": p["attributes"], "owner_website_id": owner},
+            ["sku"],
+        )
+        product_ids[p["sku"]] = pid
+        summary.products += 1
+        for locale, name in p["names"].items():
+            fmt = {"name": name, "material": p["attributes"]["material"]}
+            await _upsert(
+                session,
+                ProductTranslation,
+                {
+                    "product_id": pid,
+                    "locale": locale,
+                    "name": name,
+                    "slug": slugify(name),
+                    "short_description": _SHORT[locale].format(**fmt),
+                    "description": _LONG[locale].format(**fmt),
+                    "specs": _specs(p, locale),
+                },
+                ["product_id", "locale"],
+            )
+            summary.translations += 1
+
+    for site in SITES:
+        wid = summary.website_ids[site["key"]]
 
         for d in site["domains"]:
             await _upsert(

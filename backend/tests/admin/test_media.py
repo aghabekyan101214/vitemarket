@@ -196,6 +196,8 @@ async def test_theme_assets(
     )
     logo_key = first["logo_key"]
     assert logo_key.startswith(f"sites/{de}/logo/")
+    assert first["logo_url"].endswith(f"/{logo_key}")
+    assert first["favicon_url"] is None
     config = await ok(await editor.get(f"{PUBLIC}/sites/nordic-home-de/config"))
     assert config["theme"]["logo"]["key"] == logo_key
     assert (await pending_jobs(db_session))[de].full_site
@@ -220,6 +222,7 @@ async def test_theme_assets(
 
     removed = await ok(await editor.delete(f"{url}/logo"))
     assert removed["logo_key"] is None
+    assert removed["logo_url"] is None
     assert (await editor.delete(f"{url}/logo")).status_code == 404
     fr = await editor.post(
         f"/websites/{site_ids['fr']}/theme/assets",

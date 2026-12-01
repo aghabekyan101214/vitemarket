@@ -30,7 +30,13 @@ class ProductStatus(enum.StrEnum):
 
 
 class Product(TimestampMixin, Base):
-    """Shared, language-neutral product data. Reused across websites."""
+    """Language-neutral product data.
+
+    Scope:
+    * `owner_website_id IS NULL`: a shared catalog product, assignable to any website.
+    * `owner_website_id` set: exclusive to that website. It is always assigned there and
+      can never be assigned to (or shown on) another website. Enforced by the catalog service.
+    """
 
     __tablename__ = "products"
 
@@ -40,6 +46,10 @@ class Product(TimestampMixin, Base):
         pg_enum(ProductStatus, "product_status"), server_default=ProductStatus.ACTIVE.value
     )
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    # RESTRICT: a website that still owns products cannot be deleted by accident.
+    owner_website_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("websites.id", ondelete="RESTRICT"), index=True
+    )
 
     translations: Mapped[list["ProductTranslation"]] = relationship(
         back_populates="product",
@@ -67,6 +77,7 @@ class ProductTranslation(TimestampMixin, Base):
         UniqueConstraint("locale", "slug"),
         CheckConstraint(f"locale ~ '{LOCALE_CHECK_REGEX}'", name="locale_format"),
         CheckConstraint(f"slug ~ '{SLUG_PATTERN}'", name="slug_format"),
+        CheckConstraint("jsonb_typeof(specs) = 'array'", name="specs_is_array"),
     )
 
     product_id: Mapped[uuid.UUID] = mapped_column(
@@ -78,6 +89,9 @@ class ProductTranslation(TimestampMixin, Base):
     short_description: Mapped[str | None] = mapped_column(String(500))
     description: Mapped[str | None] = mapped_column(Text)
     attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    # Ordered key:value pairs for the specification table: [{"name": …, "value": …}, …].
+    # A list (not an object) because JSONB does not keep object key order.
+    specs: Mapped[list[dict[str, str]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
 
     product: Mapped[Product] = relationship(back_populates="translations", lazy="raise")
 

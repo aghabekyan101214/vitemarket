@@ -18,8 +18,10 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.config import Settings
 from app.core.hostnames import InvalidHostname, normalize_hostname
 from app.core.locale import InvalidLocale, normalize_locale
+from app.core.media import public_url
 
 
 def _normalize_locale(value: str) -> str:
@@ -165,6 +167,14 @@ class WebsiteUpdate(BaseModel):
         return self
 
 
+class WebsiteStats(BaseModel):
+    domains: int
+    active_domains: int
+    products: int = Field(description="Products assigned to the website")
+    visible_products: int = Field(description="Assigned, visible and active")
+    exclusive_products: int = Field(description="Products that belong to this website only")
+
+
 class WebsiteOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -180,6 +190,7 @@ class WebsiteOut(BaseModel):
     published_version: int
     published_at: datetime | None
     primary_host: str | None = None
+    stats: WebsiteStats | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -251,6 +262,20 @@ class ThemeOut(BaseModel):
     og_default_image_key: str | None
     version: int
     updated_at: datetime
+    logo_url: str | None = None
+    logo_dark_url: str | None = None
+    favicon_url: str | None = None
+    og_default_image_url: str | None = None
+
+    @classmethod
+    def build(cls, row: object, settings: Settings) -> "ThemeOut":
+        """From a `Theme` row, with public URLs for the uploaded assets."""
+        out = cls.model_validate(row)
+        out.logo_url = public_url(settings, out.logo_key)
+        out.logo_dark_url = public_url(settings, out.logo_dark_key)
+        out.favicon_url = public_url(settings, out.favicon_key)
+        out.og_default_image_url = public_url(settings, out.og_default_image_key)
+        return out
 
 
 class ThemeUpdate(BaseModel):

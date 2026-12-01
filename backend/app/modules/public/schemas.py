@@ -146,8 +146,17 @@ class ProductSummary(_Out):
     image: Image | None
 
 
+class Spec(_Out):
+    name: str
+    value: str
+
+
 class ProductDetail(ProductSummary):
-    description: str | None
+    description: str | None = Field(description="Sanitized HTML")
+    specs: list[Spec] = Field(
+        description="Specification table (key:value pairs) in the translation's language, "
+        "in display order"
+    )
     attributes: dict[str, Any] = Field(description="Shared, language-neutral attributes")
     translated_attributes: dict[str, Any]
     images: list[Image]

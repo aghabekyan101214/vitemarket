@@ -60,7 +60,8 @@ def _parse_alt(raw: str | None) -> AltText:
 
 @router.get("/products/{product_id}/images", response_model=list[ImageOut])
 async def list_images(ctx: Ctx, product_id: uuid.UUID) -> list[ImageOut]:
-    await get_product(ctx.session, product_id)
+    product = await get_product(ctx.session, product_id)
+    ctx.principal.require_product_read(product.owner_website_id)
     return [
         service.image_out(ctx.settings, img)
         for img in await service.list_images(ctx.session, product_id)
@@ -85,9 +86,10 @@ async def upload_image(
     ] = None,
 ) -> ImageOut:
     """Metadata (EXIF/GPS) is stripped and orientation applied. Appended after existing
-    images; the object key is immutable and cached for a year."""
-    ctx.principal.require_catalog_write()  # before reading the body
+    images; the object key is immutable and cached for a year. Images belong to the product,
+    so every website showing it shows the same images."""
     product = await get_product(ctx.session, product_id)
+    ctx.principal.require_product_write(product.owner_website_id)  # before reading the body
     alt_text = _parse_alt(alt)
     data = await _read_upload(request, ctx, file)
     img = await service.add_product_image(ctx, storage, product, data, alt_text)
@@ -143,7 +145,7 @@ async def upload_theme_asset(
     ctx.principal.require_site_edit(website.id)
     data = await _read_upload(request, ctx, file)
     theme = await service.set_theme_asset(ctx, storage, website, kind, data)
-    return ThemeOut.model_validate(theme)
+    return ThemeOut.build(theme, ctx.settings)
 
 
 @router.delete("/websites/{website_id}/theme/assets/{kind}", response_model=ThemeOut)
@@ -151,4 +153,4 @@ async def delete_theme_asset(ctx: Ctx, website_id: uuid.UUID, kind: ThemeAssetKi
     website = await get_website(ctx.session, website_id)
     theme = await service.remove_theme_asset(ctx, website, kind)
     await ctx.commit()
-    return ThemeOut.model_validate(theme)
+    return ThemeOut.build(theme, ctx.settings)
